@@ -22,4 +22,8 @@ simple Satcp extends TcpPaced
     parameters:
         @class("inet::tcp::Satcp");
         xml scenario = default(xml("<script></script>"));
+        double handoverFreezeDuration @unit(s) = default(1.3s);
+        double handoverReportLeadTime @unit(s) = default(0.5s);
+        bool useLeosatellitesHandoverOracle = default(false);
+        string leosatellitesHandoverOracleModule = default("^.^.handoverOracle");
 }

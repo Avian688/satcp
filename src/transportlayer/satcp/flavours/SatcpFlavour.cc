@@ -2,10 +2,10 @@
 //
 // "Satcp" flavour implementation that overrides TcpCubic.
 // Parses a <scenario> XML and toggles `handover_status`:
-//  - set TRUE when a <crash> happens
-//  - set FALSE SATCP_DURATION seconds after the MOST RECENT crash
+//  - set TRUE when a hard handover is first detected
+//  - set FALSE after the configured freeze duration
 //
-// This mirrors report_relay.c behavior: every "start" resets the expiration timer.
+// Both scenario XML and the leosatellites oracle use the same freeze timer.
 //
 
 #include "../Satcp.h"
@@ -14,17 +14,26 @@
 #include <algorithm>
 #include <cstring>
 #include <iostream>
+#include <inet/common/ModuleAccess.h>
+#include <inet/networklayer/common/L3AddressResolver.h>
+#include <inet/networklayer/contract/IInterfaceTable.h>
+
+#include "../../leosatellites/src/common/UserTerminalHandoverOracle.h"
 
 namespace inet {
 namespace tcp {
 
 Register_Class(SatcpFlavour);
 
-static constexpr double SATCP_DURATION_S = 2.3;
-
 SatcpFlavour::SatcpFlavour()
     : TcpCubic()
 {
+}
+
+SatcpFlavour::~SatcpFlavour()
+{
+    if (handoverReportTimer != nullptr)
+        delete cancelEvent(handoverReportTimer);
 }
 
 static bool handoverEventLess(const SatcpFlavour::HandoverEvent& a,
@@ -70,27 +79,35 @@ void SatcpFlavour::parseHandoverEventsFromScenario(cXMLElement *scenario)
     std::sort(handoverEvents.begin(), handoverEvents.end(), handoverEventLess);
 
     updateHandoverStatusFromScenario();
+    scheduleNextHandoverReportTimer();
+}
+
+void SatcpFlavour::updateHandoverStatus()
+{
+    if (useLeosatellitesHandoverOracle)
+        updateHandoverStatusFromLeosatellitesOracle();
+    else
+        updateHandoverStatusFromScenario();
+
+    scheduleNextHandoverReportTimer();
 }
 
 void SatcpFlavour::updateHandoverStatusFromScenario()
 {
     const simtime_t now = simTime();
 
-    // Timer-based end (like report_relay.c): end after SATCP_DURATION since last crash/start
     if (handover_status && now >= handover_end_time) {
         std::cout << "\n ENDING HANDOVER (TIMER) AT SIMTIME: " << now << std::endl;
         handover_status = false;
     }
 
     while (nextHandoverEventIndex < handoverEvents.size() &&
-           handoverEvents[nextHandoverEventIndex].t <= now)
+           getHandoverReportTime(handoverEvents[nextHandoverEventIndex].t) <= now)
     {
         const auto& ev = handoverEvents[nextHandoverEventIndex];
 
         if (ev.type == HandoverEvent::Crash) {
-            // Like report_relay.c: every start/crash refreshes the expiration time
-            handover_status = true;
-            handover_end_time = ev.t + SimTime(SATCP_DURATION_S, SIMTIME_S);
+            startHandoverFreezeTimer();
         }
         else {
             // Connect events do NOT end handover in this model (timer-based end instead)
@@ -99,34 +116,248 @@ void SatcpFlavour::updateHandoverStatusFromScenario()
         nextHandoverEventIndex++;
     }
 
-    // If we advanced time exactly past expiry due to processing events, enforce end
-    if (handover_status && now >= handover_end_time) {
+    if (handover_status && now >= handover_end_time)
         handover_status = false;
+}
+
+void SatcpFlavour::startHandoverFreezeTimer()
+{
+    if (handover_status)
+        return;
+
+    const simtime_t now = simTime();
+    handover_status = true;
+    handover_end_time = now + handoverFreezeDuration;
+    std::cout << "\n HANDOVER STATUS IS TRUE AT: " << now << std::endl;
+}
+
+simtime_t SatcpFlavour::getHandoverReportTime(simtime_t handoverStartTime) const
+{
+    const simtime_t reportTime = handoverStartTime - handoverReportLeadTime;
+    return reportTime > SIMTIME_ZERO ? reportTime : SIMTIME_ZERO;
+}
+
+void SatcpFlavour::scheduleHandoverReportTimerAt(simtime_t reportTime)
+{
+    if (handoverReportTimer == nullptr || conn == nullptr || reportTime <= simTime())
+        return;
+
+    if (handoverReportTimer->isScheduled()) {
+        if (handoverReportTimer->getArrivalTime() == reportTime)
+            return;
+        cancelEvent(handoverReportTimer);
     }
+
+    conn->scheduleAt(reportTime, handoverReportTimer);
+}
+
+void SatcpFlavour::scheduleNextHandoverReportTimer()
+{
+    if (handoverReportTimer == nullptr)
+        return;
+
+    if (handoverReportTimer->isScheduled())
+        cancelEvent(handoverReportTimer);
+
+    const simtime_t now = simTime();
+    simtime_t nextReportTime = SIMTIME_ZERO;
+
+    if (useLeosatellitesHandoverOracle) {
+        resolveLeosatellitesOracleEndpoints();
+
+        auto considerEndpoint = [&](int userTerminalIndex, simtime_t lastObservedStartTime) {
+            if (handoverOracle == nullptr || userTerminalIndex < 0)
+                return;
+
+            const simtime_t nextHandoverStartTime = handoverOracle->getNextHandoverStartTime(userTerminalIndex);
+            if (nextHandoverStartTime <= lastObservedStartTime)
+                return;
+
+            const simtime_t reportTime = getHandoverReportTime(nextHandoverStartTime);
+            if (reportTime <= now)
+                return;
+
+            if (nextReportTime == SIMTIME_ZERO || reportTime < nextReportTime)
+                nextReportTime = reportTime;
+        };
+
+        considerEndpoint(localUserTerminalIndex, lastObservedLocalHandoverStartTime);
+        considerEndpoint(remoteUserTerminalIndex, lastObservedRemoteHandoverStartTime);
+    }
+    else {
+        for (size_t eventIndex = nextHandoverEventIndex; eventIndex < handoverEvents.size(); eventIndex++) {
+            const auto& ev = handoverEvents[eventIndex];
+            if (ev.type != HandoverEvent::Crash)
+                continue;
+
+            const simtime_t reportTime = getHandoverReportTime(ev.t);
+            if (reportTime > now)
+                nextReportTime = reportTime;
+            break;
+        }
+    }
+
+    if (nextReportTime > now)
+        scheduleHandoverReportTimerAt(nextReportTime);
+}
+
+void SatcpFlavour::resolveLeosatellitesOracleEndpoints()
+{
+    if (handoverOracle == nullptr)
+        return;
+
+    if (localUserTerminalIndex < 0) {
+        localEndpointModule = getContainingNode(conn->getTcpMain());
+        localUserTerminalIndex = handoverOracle->getUserTerminalIndex(localEndpointModule);
+    }
+
+    if (localUserTerminalIndex < 0 && !conn->getLocalAddr().isUnspecified()) {
+        cModule *resolvedLocalEndpointModule = findHostWithAddress(conn->getLocalAddr());
+        if (resolvedLocalEndpointModule != nullptr) {
+            localEndpointModule = resolvedLocalEndpointModule;
+            localUserTerminalIndex = handoverOracle->getUserTerminalIndex(localEndpointModule);
+        }
+    }
+
+    if (remoteUserTerminalIndex < 0 && !conn->getRemoteAddr().isUnspecified()) {
+        remoteEndpointModule = findHostWithAddress(conn->getRemoteAddr());
+        remoteUserTerminalIndex = handoverOracle->getUserTerminalIndex(remoteEndpointModule);
+    }
+
+    if (!warnedAboutUnresolvedRemoteEndpoint && remoteEndpointModule == nullptr &&
+        !conn->getRemoteAddr().isUnspecified() && conn->getFsmState() == TCP_S_ESTABLISHED) {
+        EV_WARN << "SatcpFlavour: leosatellites handover oracle could not resolve remote endpoint "
+                << conn->getRemoteAddr() << "; only the local user terminal will be checked.\n";
+        warnedAboutUnresolvedRemoteEndpoint = true;
+    }
+}
+
+cModule *SatcpFlavour::findHostWithAddress(const L3Address& address) const
+{
+    cModule *networkNode = L3AddressResolver().findHostWithAddress(address);
+    if (networkNode != nullptr)
+        return networkNode;
+
+    if (handoverOracle == nullptr || address.isUnspecified() || address.isMulticast())
+        return nullptr;
+
+    L3AddressResolver resolver;
+    for (int userTerminalIndex = 0; userTerminalIndex < handoverOracle->getNumUserTerminals(); userTerminalIndex++) {
+        cModule *userTerminalModule = handoverOracle->getUserTerminalModule(userTerminalIndex);
+        IInterfaceTable *interfaceTable = userTerminalModule != nullptr ? resolver.findInterfaceTableOf(userTerminalModule) : nullptr;
+        if (interfaceTable != nullptr && interfaceTable->isLocalAddress(address))
+            return userTerminalModule;
+    }
+
+    return nullptr;
+}
+
+bool SatcpFlavour::observeLeosatellitesEndpointHandover(int userTerminalIndex, simtime_t& lastObservedStartTime)
+{
+    if (handoverOracle == nullptr || userTerminalIndex < 0)
+        return false;
+
+    const simtime_t nextHandoverStartTime = handoverOracle->getNextHandoverStartTime(userTerminalIndex);
+    if (nextHandoverStartTime > lastObservedStartTime &&
+        getHandoverReportTime(nextHandoverStartTime) <= simTime()) {
+        lastObservedStartTime = nextHandoverStartTime;
+        return true;
+    }
+
+    const simtime_t handoverStartTime = handoverOracle->getHandoverStartTime(userTerminalIndex);
+    if (handoverStartTime > lastObservedStartTime) {
+        lastObservedStartTime = handoverStartTime;
+        return true;
+    }
+
+    return false;
+}
+
+void SatcpFlavour::updateHandoverStatusFromLeosatellitesOracle()
+{
+    if (handoverOracle == nullptr) {
+        handover_status = false;
+        return;
+    }
+
+    resolveLeosatellitesOracleEndpoints();
+
+    const simtime_t now = simTime();
+
+    if (handover_status && now >= handover_end_time)
+        handover_status = false;
+
+    // Prefer the oracle's predicted next handover time so the report lead time
+    // can arm SatCP before the actual link disruption; the actual start time is
+    // still observed as a fallback if a prediction was missed.
+    const bool localHandover = observeLeosatellitesEndpointHandover(localUserTerminalIndex, lastObservedLocalHandoverStartTime);
+    const bool remoteHandover = observeLeosatellitesEndpointHandover(remoteUserTerminalIndex, lastObservedRemoteHandoverStartTime);
+
+    if (localHandover || remoteHandover)
+        startHandoverFreezeTimer();
 }
 
 void SatcpFlavour::initialize()
 {
     TcpCubic::initialize();
 
-    cXMLElement *scenario = conn->getTcpMain()->par("scenario").xmlValue();
-    if (!scenario)
-        throw cRuntimeError("SatcpFlavour: tcpMain parameter 'scenario' is null or not an XML parameter");
+    handoverReportTimer = new cMessage("SATCP-HANDOVER-REPORT");
+    handoverReportTimer->setContextPointer(conn);
 
     handover_status = false;
-    handover_end_time = SIMTIME_ZERO;   // add this member in the class if not present
-    parseHandoverEventsFromScenario(scenario);
+    handover_end_time = SIMTIME_ZERO;
+    handoverFreezeDuration = conn->getTcpMain()->par("handoverFreezeDuration");
+    handoverReportLeadTime = conn->getTcpMain()->par("handoverReportLeadTime");
+    if (handoverFreezeDuration < SIMTIME_ZERO)
+        throw cRuntimeError("SatcpFlavour: handoverFreezeDuration must be non-negative");
+    if (handoverReportLeadTime < SIMTIME_ZERO)
+        throw cRuntimeError("SatcpFlavour: handoverReportLeadTime must be non-negative");
+    useLeosatellitesHandoverOracle = conn->getTcpMain()->par("useLeosatellitesHandoverOracle").boolValue();
+
+    if (useLeosatellitesHandoverOracle) {
+        const char *handoverOracleModulePath = conn->getTcpMain()->par("leosatellitesHandoverOracleModule").stringValue();
+        handoverOracle = handoverOracleModulePath[0] != '\0' ? dynamic_cast<UserTerminalHandoverOracle *>(conn->getTcpMain()->findModuleByPath(handoverOracleModulePath)) : nullptr;
+        if (handoverOracle == nullptr)
+            throw cRuntimeError("SatcpFlavour: useLeosatellitesHandoverOracle is true, but no UserTerminalHandoverOracle was found at '%s'",
+                                handoverOracleModulePath);
+        resolveLeosatellitesOracleEndpoints();
+        updateHandoverStatusFromLeosatellitesOracle();
+        scheduleNextHandoverReportTimer();
+    }
+    else {
+        cXMLElement *scenario = conn->getTcpMain()->par("scenario").xmlValue();
+        if (!scenario)
+            throw cRuntimeError("SatcpFlavour: tcpMain parameter 'scenario' is null or not an XML parameter");
+
+        parseHandoverEventsFromScenario(scenario);
+    }
 }
 
 void SatcpFlavour::established(bool active)
 {
     TcpCubic::established(active);
-    updateHandoverStatusFromScenario();
+    updateHandoverStatus();
+}
+
+void SatcpFlavour::connectionClosed()
+{
+    if (handoverReportTimer != nullptr)
+        cancelEvent(handoverReportTimer);
+
+    TcpCubic::connectionClosed();
+}
+
+void SatcpFlavour::processTimer(cMessage *timer, TcpEventCode& event)
+{
+    if (timer == handoverReportTimer)
+        updateHandoverStatus();
+    else
+        TcpCubic::processTimer(timer, event);
 }
 
 void SatcpFlavour::updateCubicCwnd(uint32_t acked)
 {
-    updateHandoverStatusFromScenario();
+    updateHandoverStatus();
 
     uint64_t offs, t;
     uint32_t delta, bic_target, max_cnt;
@@ -220,7 +451,7 @@ void SatcpFlavour::updateCubicCwnd(uint32_t acked)
 
 void SatcpFlavour::processRexmitTimer(TcpEventCode &event)
 {
-    updateHandoverStatusFromScenario();
+    updateHandoverStatus();
 
     TcpPacedFamily::processRexmitTimer(event);
 

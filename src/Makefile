@@ -2,7 +2,7 @@
 # OMNeT++/OMNEST Makefile for $(LIB_PREFIX)satcp
 #
 # This file was generated with the command:
-#  opp_makemake --make-so -f --deep -KCUBIC_PROJ=../../cubic -KINET4_5_PROJ=../../inet4.5 -KTCPPACED_PROJ=../../tcpPaced -DINET_IMPORT -I$$\(INET4_5_PROJ\)/src -L$$\(CUBIC_PROJ\)/src -L$$\(INET4_5_PROJ\)/src -L$$\(TCPPACED_PROJ\)/src -lcubic$$\(D\) -lINET$$\(D\) -ltcpPaced$$\(D\)
+#  opp_makemake --make-so -f --deep -KCUBIC_PROJ=../../cubic -KINET4_5_PROJ=../../inet4.5 -KTCPPACED_PROJ=../../tcpPaced -KLEOSATELLITES_PROJ=../../leosatellites -KOS3_PROJ=../../os3 -DINET_IMPORT -I$$\(INET4_5_PROJ\)/src -I/opt/homebrew/Cellar/igraph/0.10.15_1/include/igraph -I/Users/av288/omnetpp-6.1/samples/os3/src -I/opt/homebrew/opt/curl/include/curl -L$$\(CUBIC_PROJ\)/src -L$$\(INET4_5_PROJ\)/src -L$$\(LEOSATELLITES_PROJ\)/src -L$$\(TCPPACED_PROJ\)/src -lcubic$$\(D\) -lINET$$\(D\) -lleosatellites$$\(D\) -ltcpPaced$$\(D\)
 #
 
 # Name of target to be created (-o option)
@@ -12,13 +12,13 @@ TARGET = $(TARGET_NAME)$(SHARED_LIB_SUFFIX)
 TARGET_FILES = $(TARGET_DIR)/$(TARGET)
 
 # C++ include paths (with -I)
-INCLUDE_PATH = -I$(INET4_5_PROJ)/src
+INCLUDE_PATH = -I$(INET4_5_PROJ)/src -I/opt/homebrew/Cellar/igraph/0.10.15_1/include/igraph -I/Users/av288/omnetpp-6.1/samples/os3/src -I/opt/homebrew/opt/curl/include/curl
 
 # Additional object and library files to link with
 EXTRA_OBJS =
 
 # Additional libraries (-L, -l options)
-LIBS = $(LDFLAG_LIBPATH)$(CUBIC_PROJ)/src $(LDFLAG_LIBPATH)$(INET4_5_PROJ)/src $(LDFLAG_LIBPATH)$(TCPPACED_PROJ)/src  -lcubic$(D) -lINET$(D) -ltcpPaced$(D)
+LIBS = $(LDFLAG_LIBPATH)$(CUBIC_PROJ)/src $(LDFLAG_LIBPATH)$(INET4_5_PROJ)/src $(LDFLAG_LIBPATH)$(LEOSATELLITES_PROJ)/src $(LDFLAG_LIBPATH)$(TCPPACED_PROJ)/src  -lcubic$(D) -lINET$(D) -lleosatellites$(D) -ltcpPaced$(D)
 
 # Output directory
 PROJECT_OUTPUT_DIR = ../out
@@ -38,6 +38,8 @@ SMFILES =
 CUBIC_PROJ=../../cubic
 INET4_5_PROJ=../../inet4.5
 TCPPACED_PROJ=../../tcpPaced
+LEOSATELLITES_PROJ=../../leosatellites
+OS3_PROJ=../../os3
 
 #------------------------------------------------------------------------------
 
@@ -58,7 +60,7 @@ include $(CONFIGFILE)
 # Simulation kernel and user interface libraries
 OMNETPP_LIBS = -loppenvir$D $(KERNEL_LIBS) $(SYS_LIBS)
 ifneq ($(PLATFORM),win32)
-LIBS += -Wl,-rpath,$(abspath $(CUBIC_PROJ)/src) -Wl,-rpath,$(abspath $(INET4_5_PROJ)/src) -Wl,-rpath,$(abspath $(TCPPACED_PROJ)/src)
+LIBS += -Wl,-rpath,$(abspath $(CUBIC_PROJ)/src) -Wl,-rpath,$(abspath $(INET4_5_PROJ)/src) -Wl,-rpath,$(abspath $(LEOSATELLITES_PROJ)/src) -Wl,-rpath,$(abspath $(TCPPACED_PROJ)/src)
 endif
 
 COPTS = $(CFLAGS) $(IMPORT_DEFINES) -DINET_IMPORT $(INCLUDE_PATH) -I$(OMNETPP_INCL_DIR)
