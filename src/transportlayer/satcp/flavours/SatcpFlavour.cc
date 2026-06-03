@@ -454,6 +454,8 @@ void SatcpFlavour::processRexmitTimer(TcpEventCode &event)
     updateHandoverStatus();
 
     TcpPacedFamily::processRexmitTimer(event);
+    if (event == TCP_E_ABORT)
+        return;
 
     std::cerr << "RTO at " << simTime() << std::endl;
     std::cerr << "cwnd=: " << state->snd_cwnd / state->snd_mss << ", in-flight="
