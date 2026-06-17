@@ -463,7 +463,8 @@ void SatcpFlavour::processRexmitTimer(TcpEventCode &event)
 
     if (!handover_status) {
         reset();
-        recalculateSlowStartThreshold();
+        if (shouldApplyRtoCongestionResponse())
+            recalculateSlowStartThreshold();
         state->snd_cwnd = state->snd_mss;
     }
 
