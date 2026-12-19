@@ -2,7 +2,7 @@
 # OMNeT++/OMNEST Makefile for $(LIB_PREFIX)satcp
 #
 # This file was generated with the command:
-#  opp_makemake --make-so -f --deep -KCUBIC_PROJ=../../cubic -KINET4_5_PROJ=../../inet4.5 -KTCPPACED_PROJ=../../tcpPaced -KLEOSATELLITES_PROJ=../../leosatellites -KOS3_PROJ=../../os3 -DINET_IMPORT -I$$\(INET4_5_PROJ\)/src -I/opt/homebrew/Cellar/igraph/0.10.15_1/include/igraph -I/Users/av288/omnetpp-6.1/samples/os3/src -I/opt/homebrew/opt/curl/include/curl -L$$\(CUBIC_PROJ\)/src -L$$\(INET4_5_PROJ\)/src -L$$\(LEOSATELLITES_PROJ\)/src -L$$\(TCPPACED_PROJ\)/src -lcubic$$\(D\) -lINET$$\(D\) -lleosatellites$$\(D\) -ltcpPaced$$\(D\)
+#  opp_makemake --make-so -f --deep -KCUBIC_PROJ=../../cubic -KINET4_5_PROJ=../../inet4.5 -KTCPPACED_PROJ=../../tcpPaced -KLEOSATELLITES_PROJ=../../leosatellites -KOS3_PROJ=../../os3 -DINET_IMPORT -I$$\(INET4_5_PROJ\)/src -I/opt/homebrew/opt/igraph/include/igraph -I$$\(OS3_PROJ\)/src -I/opt/homebrew/opt/curl/include/curl -L$$\(CUBIC_PROJ\)/src -L$$\(INET4_5_PROJ\)/src -L$$\(LEOSATELLITES_PROJ\)/src -L$$\(TCPPACED_PROJ\)/src -lcubic$$\(D\) -lINET$$\(D\) -lleosatellites$$\(D\) -ltcpPaced$$\(D\)
 #
 
 # Name of target to be created (-o option)
@@ -12,7 +12,7 @@ TARGET = $(TARGET_NAME)$(SHARED_LIB_SUFFIX)
 TARGET_FILES = $(TARGET_DIR)/$(TARGET)
 
 # C++ include paths (with -I)
-INCLUDE_PATH = -I$(INET4_5_PROJ)/src -I/opt/homebrew/Cellar/igraph/0.10.15_1/include/igraph -I/Users/av288/omnetpp-6.1/samples/os3/src -I/opt/homebrew/opt/curl/include/curl
+INCLUDE_PATH = -I$(INET4_5_PROJ)/src -I/opt/homebrew/opt/igraph/include/igraph -I$(OS3_PROJ)/src -I/opt/homebrew/opt/curl/include/curl
 
 # Additional object and library files to link with
 EXTRA_OBJS =
