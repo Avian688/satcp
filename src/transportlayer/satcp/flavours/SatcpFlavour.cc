@@ -2,8 +2,8 @@
 //
 // "Satcp" flavour implementation that overrides TcpCubic.
 // Parses a <scenario> XML and toggles `handover_status`:
-//  - set TRUE when a hard handover is first detected
-//  - set FALSE after the configured freeze duration
+//  - set TRUE when a hard handover is reported, unless its freeze is already over
+//  - set FALSE when the freeze ends
 //
 // Both scenario XML and the leosatellites oracle use the same freeze timer.
 //
@@ -107,7 +107,7 @@ void SatcpFlavour::updateHandoverStatusFromScenario()
         const auto& ev = handoverEvents[nextHandoverEventIndex];
 
         if (ev.type == HandoverEvent::Crash) {
-            startHandoverFreezeTimer();
+            startHandoverFreezeTimer(ev.t);
         }
         else {
             // Connect events do NOT end handover in this model (timer-based end instead)
@@ -120,14 +120,16 @@ void SatcpFlavour::updateHandoverStatusFromScenario()
         handover_status = false;
 }
 
-void SatcpFlavour::startHandoverFreezeTimer()
+void SatcpFlavour::startHandoverFreezeTimer(simtime_t handoverStartTime)
 {
-    if (handover_status)
+    // A handover found while the connection opens may have been reported earlier, so only the rest of the freeze is left.
+    const simtime_t now = simTime();
+    const simtime_t endTime = (opening ? getHandoverReportTime(handoverStartTime) : now) + handoverFreezeDuration;
+    if (opening ? now >= endTime : handover_status)
         return;
 
-    const simtime_t now = simTime();
     handover_status = true;
-    handover_end_time = now + handoverFreezeDuration;
+    handover_end_time = endTime;
     std::cout << "\n HANDOVER STATUS IS TRUE AT: " << now << std::endl;
 }
 
@@ -294,7 +296,7 @@ void SatcpFlavour::updateHandoverStatusFromLeosatellitesOracle()
     const bool remoteHandover = observeLeosatellitesEndpointHandover(remoteUserTerminalIndex, lastObservedRemoteHandoverStartTime);
 
     if (localHandover || remoteHandover)
-        startHandoverFreezeTimer();
+        startHandoverFreezeTimer(std::max(lastObservedLocalHandoverStartTime, lastObservedRemoteHandoverStartTime));
 }
 
 void SatcpFlavour::initialize()
@@ -337,6 +339,11 @@ void SatcpFlavour::established(bool active)
 {
     TcpCubic::established(active);
     updateHandoverStatus();
+    opening = false;
+
+    // The start of a handover is marked just after its predicted time. Do not take that for another handover.
+    lastObservedLocalHandoverStartTime += SimTime(1, SIMTIME_MS);
+    lastObservedRemoteHandoverStartTime += SimTime(1, SIMTIME_MS);
 }
 
 void SatcpFlavour::connectionClosed()

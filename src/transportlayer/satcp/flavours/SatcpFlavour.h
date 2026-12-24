@@ -57,12 +57,13 @@ protected:
     simtime_t lastObservedLocalHandoverStartTime = SIMTIME_ZERO;
     simtime_t lastObservedRemoteHandoverStartTime = SIMTIME_ZERO;
     bool warnedAboutUnresolvedRemoteEndpoint = false;
+    bool opening = true;
 
     void parseHandoverEventsFromScenario(cXMLElement *scenario);
     void updateHandoverStatus();
     void updateHandoverStatusFromScenario();
     void updateHandoverStatusFromLeosatellitesOracle();
-    void startHandoverFreezeTimer();
+    void startHandoverFreezeTimer(simtime_t handoverStartTime);
     simtime_t getHandoverReportTime(simtime_t handoverStartTime) const;
     void scheduleNextHandoverReportTimer();
     void scheduleHandoverReportTimerAt(simtime_t reportTime);
