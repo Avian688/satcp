@@ -472,7 +472,8 @@ void SatcpFlavour::processRexmitTimer(TcpEventCode &event)
 
     state->afterRto = true;
     dynamic_cast<TcpPacedConnection *>(conn)->cancelPaceTimer();
-    sendData(false);
+    // Resend the oldest data even when recent segments still fill the window.
+    dynamic_cast<TcpPacedConnection *>(conn)->doRetransmit();
 
     conn->emit(ssthreshSignal, state->ssthresh);
     conn->emit(cwndSegSignal, state->snd_cwnd / state->snd_mss);
